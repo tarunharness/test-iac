@@ -1,77 +1,61 @@
 terraform {
+  required_version = ">= 1.5"
   required_providers {
-    harness = {
-      source = "harness/harness"
-      version = "0.37.7"
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
     }
   }
 }
-provider "harness" {
-  endpoint         = "https://qa.harness.io/gateway"
-  account_id       = "25NKDX79QPC-YTyninmxRQ"
-  platform_api_key = var.test_token 
+
+variable "region" {
+  type    = string
+  default = "ap-south-1"
 }
 
-variable "test_token" {
-  type = string
-  description = "test token"
+# S3 bucket names are globally unique; change this if it is already taken.
+variable "bucket_name" {
+  type    = string
+  default = "pricing-poc-logs-bucket-tarun"
 }
 
-resource "harness_platform_workspace" "tp6" {
-  name                    = "tp6"
-  identifier              = "tp6"
-  org_id                  = "default"
-  project_id              = "Tarun_Test_Project"
-  provisioner_type        = "terraform"
-  provisioner_version     = "1.5.6"
-  repository              = ""
-  repository_branch       = "main"
-  repository_path         = ""
-  cost_estimation_enabled = true
-  repository_connector    = "tarunGitConnector"
-  connector {                                                                                                                                                                                                                                                                                                                                                                                                                          
-    connector_ref = "Tarun_AWS_CloudProvider_Test"                                                                                                                                                                                                                                                                                                                                                                                       
-    type          = "aws"                                                                                                                                                                                                                                                                                                                                                                                                    
-  }
+provider "aws" {
+  region = var.region
+}
 
-  terraform_variable {
-    key        = "instance_name"
-    value      = "testvm"
-    value_type = "string"
-  }
-  terraform_variable {
-    key        = "type"
-    value      = "t2.nano"
-    value_type = "string"
-  }
+# ---- S3 ----
+resource "aws_s3_bucket" "logs" {
+  bucket = var.bucket_name
+}
 
-  environment_variable {
-    key        = "key1"
-    value      = "val1"
-    value_type = "string"
-  }
-  environment_variable {
-    key        = "key2"
-    value      = "val2"
-    value_type = "string"
+# ---- SQS ----
+resource "aws_sqs_queue" "orders" {
+  name                      = "pricing-poc-orders-queue"
+  message_retention_seconds = 345600
+}
+
+# ---- EC2 (2 x t3.medium) ----
+data "aws_ami" "al2023" {
+  most_recent = true
+  owners      = ["amazon"]
+
+  filter {
+    name   = "name"
+    values = ["al2023-ami-2023*-x86_64"]
   }
 }
 
-resource "harness_platform_connector_vault" "token" {
-  identifier  = "my_vault_connector"
-  name        = "My Vault Connector"
-  description = "test"
+resource "aws_instance" "api" {
+  count         = 2
+  ami           = data.aws_ami.al2023.id
+  instance_type = "t3.medium"
 
-  auth_token                        = "project.tarunvaultsecret"
-  base_path                         = "/harness"
-  access_type                       = "TOKEN"
-  default                           = false
-  renewal_interval_minutes          = 0
-  secret_engine_manually_configured = true
-  secret_engine_name                = "nataraja"
-  secret_engine_version             = 2
-  use_aws_iam                       = false
-  use_k8s_auth                      = false
-  vault_url                         = "http://34.135.118.41:8200"
-  use_jwt_auth                      = false
+  root_block_device {
+    volume_size = 20
+    volume_type = "gp3"
+  }
+
+  tags = {
+    Name = "pricing-poc-api-${count.index}"
+  }
 }
